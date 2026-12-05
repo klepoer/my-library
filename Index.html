@@ -1,0 +1,220 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Library</title>
+
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+  background: #f5f2e9;
+  color: #234536;
+  font-family: -apple-system, sans-serif;
+  margin: 0;
+  padding: 24px;
+}
+
+main {
+  max-width: 650px;
+  margin: auto;
+}
+
+h1 {
+  font-family: Georgia, serif;
+  font-size: 44px;
+  margin-bottom: 8px;
+}
+
+.subtitle {
+  color: #68796e;
+  margin-bottom: 24px;
+}
+
+.card {
+  background: #fffdf7;
+  border: 1px solid #d7d9cc;
+  border-radius: 18px;
+  padding: 20px;
+  margin-bottom: 18px;
+}
+
+button {
+  background: #234536;
+  color: white;
+  border: none;
+  border-radius: 10px;
+  padding: 14px 20px;
+  font-size: 17px;
+  margin: 5px 5px 5px 0;
+}
+
+button.secondary {
+  background: white;
+  color: #234536;
+  border: 1px solid #234536;
+}
+
+#reader {
+  width: 100%;
+  overflow: hidden;
+  border-radius: 12px;
+  margin-top: 16px;
+}
+
+#result {
+  font-size: 24px;
+  font-weight: bold;
+  overflow-wrap: anywhere;
+}
+
+#status {
+  line-height: 1.5;
+}
+
+li {
+  padding: 8px 0;
+}
+</style>
+</head>
+
+<body>
+<main>
+
+<h1>My Library</h1>
+<p class="subtitle">Personal book collection</p>
+
+<div class="card">
+  <h2>Scan a book</h2>
+  <p>Point your camera at the ISBN barcode
+  on the back of a book.</p>
+
+  <button id="start" onclick="startScanner()">
+    Start camera
+  </button>
+
+  <button class="secondary" onclick="stopScanner()">
+    Stop
+  </button>
+
+  <div id="reader"></div>
+
+  <p id="status" role="status">Ready to scan.</p>
+  <div id="result"></div>
+</div>
+
+<div class="card">
+  <h2>Scanning session</h2>
+  <p><span id="count">0</span> unique ISBNs scanned</p>
+  <ol id="history"></ol>
+</div>
+
+</main>
+
+<script>
+let scanner;
+let running = false;
+let busy = false;
+const scanned = new Set();
+
+function status(message) {
+  document.getElementById("status").textContent = message;
+}
+
+async function startScanner() {
+  if (running || busy) return;
+  busy = true;
+
+  try {
+    if (!window.Html5Qrcode) {
+      throw new Error("Scanner library did not load.");
+    }
+
+    scanner = new Html5Qrcode("reader", {
+      formatsToSupport: [
+        Html5QrcodeSupportedFormats.EAN_13
+      ],
+      verbose: false
+    });
+
+    await scanner.start(
+      { facingMode: "environment" },
+      {
+        fps: 10,
+        qrbox: (width, height) => ({
+          width: Math.floor(width * 0.85),
+          height: Math.floor(height * 0.35)
+        })
+      },
+      onScan,
+      () => {}
+    );
+
+    running = true;
+    status("Camera active. Scan a book barcode.");
+
+  } catch (error) {
+    status("Camera error: " + error);
+  } finally {
+    busy = false;
+  }
+}
+
+function onScan(decodedText) {
+  const isbn = decodedText.trim();
+
+  if (!/^97[89]\d{10}$/.test(isbn)) {
+    status("Not a book ISBN. Try another barcode.");
+    return;
+  }
+
+  const sum = isbn.split("").reduce(
+    (total, digit, i) =>
+      total + Number(digit) * (i % 2 ? 3 : 1),
+    0
+  );
+
+  if (sum % 10 !== 0) return;
+
+  document.getElementById("result").textContent = isbn;
+
+  if (scanned.has(isbn)) {
+    status("Already scanned in this session.");
+    return;
+  }
+
+  scanned.add(isbn);
+
+  const item = document.createElement("li");
+  item.textContent = isbn;
+  document.getElementById("history").prepend(item);
+
+  document.getElementById("count").textContent =
+    scanned.size;
+
+  status("Book barcode recognized! Scan the next book.");
+}
+
+async function stopScanner() {
+  if (!scanner || !running || busy) return;
+  busy = true;
+
+  try {
+    await scanner.stop();
+    scanner.clear();
+    running = false;
+    status("Camera stopped.");
+  } catch (error) {
+    status("Stop error: " + error);
+  } finally {
+    busy = false;
+  }
+}
+</script>
+
+</body>
+</html>
