@@ -3,8 +3,9 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>My Library</title>
+<meta name="viewport"
+content="width=device-width, initial-scale=1">
+<title>My Library Scanner</title>
 
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 
@@ -12,73 +13,125 @@
 * { box-sizing: border-box; }
 
 body {
-  background: #f5f2e9;
-  color: #234536;
-  font-family: -apple-system, sans-serif;
   margin: 0;
-  padding: 24px;
+  background: #f5f2e9;
+  color: #254536;
+  font: 16px system-ui, sans-serif;
 }
 
 main {
   max-width: 650px;
   margin: auto;
+  padding: 20px;
 }
 
 h1 {
   font-family: Georgia, serif;
-  font-size: 44px;
-  margin-bottom: 8px;
+  font-size: 42px;
+  margin-bottom: 5px;
 }
 
-.subtitle {
-  color: #68796e;
-  margin-bottom: 24px;
-}
+h2 { margin-top: 0; }
 
-.card {
+section {
   background: #fffdf7;
-  border: 1px solid #d7d9cc;
+  border: 1px solid #d5d8cb;
   border-radius: 18px;
   padding: 20px;
-  margin-bottom: 18px;
+  margin: 18px 0;
+}
+
+button, input, textarea {
+  font: inherit;
+  padding: 13px;
+  border-radius: 10px;
+  border: 1px solid #b9c3b9;
 }
 
 button {
-  background: #234536;
+  background: #254536;
   color: white;
-  border: none;
-  border-radius: 10px;
-  padding: 14px 20px;
-  font-size: 17px;
-  margin: 5px 5px 5px 0;
+  cursor: pointer;
 }
 
 button.secondary {
   background: white;
-  color: #234536;
-  border: 1px solid #234536;
+  color: #254536;
+}
+
+button:disabled { opacity: .5; }
+
+button.danger {
+  background: white;
+  color: #a34b42;
+  border-color: #d8b8b2;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.row button { flex: 1; }
+
+.muted {
+  color: #68796e;
+  font-size: 14px;
 }
 
 #reader {
   width: 100%;
   overflow: hidden;
   border-radius: 12px;
-  margin-top: 16px;
 }
 
-#result {
-  font-size: 24px;
+#lastISBN {
+  font-size: 26px;
   font-weight: bold;
   overflow-wrap: anywhere;
 }
 
-#status {
-  line-height: 1.5;
+#count {
+  font: bold 48px Georgia, serif;
+  margin: 0;
 }
 
-li {
-  padding: 8px 0;
+#queue {
+  padding: 0;
+  list-style: none;
 }
+
+#queue li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid #e2e4da;
+  padding: 10px 0;
+  gap: 8px;
+}
+
+#queue button {
+  padding: 5px 12px;
+}
+
+input, textarea {
+  width: 100%;
+  background: white;
+  color: #254536;
+}
+
+#manualISBN { flex: 2; min-width: 0; }
+
+#feedback {
+  min-height: 24px;
+  overflow-wrap: anywhere;
+}
+
+details { margin-top: 16px; }
+
+summary { cursor: pointer; }
 </style>
 </head>
 
@@ -86,135 +139,423 @@ li {
 <main>
 
 <h1>My Library</h1>
-<p class="subtitle">Personal book collection</p>
+<p class="muted">Personal book collection scanner</p>
 
-<div class="card">
-  <h2>Scan a book</h2>
-  <p>Point your camera at the ISBN barcode
-  on the back of a book.</p>
+<section>
+  <h2>Scan books</h2>
+  <p>Point your camera at a book's ISBN barcode.</p>
 
-  <button id="start" onclick="startScanner()">
-    Start camera
-  </button>
-
-  <button class="secondary" onclick="stopScanner()">
-    Stop
-  </button>
+  <div class="row">
+    <button id="start">Start camera</button>
+    <button id="stop" class="secondary">Stop</button>
+  </div>
 
   <div id="reader"></div>
 
-  <p id="status" role="status">Ready to scan.</p>
-  <div id="result"></div>
-</div>
+  <p id="feedback" role="status">Ready to scan.</p>
+  <div id="lastISBN"></div>
 
-<div class="card">
+  <label>
+    <input type="checkbox" id="sound"
+      checked style="width:auto">
+    Scan confirmation sound
+  </label>
+
+  <details>
+    <summary>Enter ISBN manually</summary>
+    <div class="row">
+      <input id="manualISBN"
+        inputmode="numeric"
+        placeholder="ISBN">
+      <button id="manualAdd">Add</button>
+    </div>
+  </details>
+</section>
+
+<section>
   <h2>Scanning session</h2>
-  <p><span id="count">0</span> unique ISBNs scanned</p>
-  <ol id="history"></ol>
-</div>
+  <div id="count">0</div>
+  <p class="muted">Unique books ready to import</p>
+
+  <div class="row">
+    <button id="copy">Copy all ISBNs</button>
+    <button id="library">Open My Library</button>
+  </div>
+
+  <p id="copyStatus" class="muted"
+    role="status"></p>
+
+  <ol id="queue"></ol>
+
+  <button id="clear" class="danger">
+    Clear scanning session
+  </button>
+
+  <p class="muted">
+    Your queue is saved on this device when
+    browser storage is available. Clear it only
+    after successfully importing your books.
+  </p>
+</section>
+
+<section>
+  <details id="settings">
+    <summary>Library settings</summary>
+    <p class="muted">
+      Paste your Google Apps Script web app URL.
+      It will be stored in this browser, not
+      published in your GitHub repository.
+    </p>
+    <input id="libraryURL"
+      type="url"
+      placeholder="https://script.google.com/.../exec">
+    <div class="row">
+      <button id="saveURL">Save library address</button>
+    </div>
+  </details>
+</section>
 
 </main>
 
 <script>
-let scanner;
-let running = false;
-let busy = false;
-const scanned = new Set();
+const $ = id => document.getElementById(id);
 
-function status(message) {
-  document.getElementById("status").textContent = message;
-}
+const QUEUE_KEY = 'myLibraryScannerQueueV2';
+const URL_KEY = 'myLibraryPrivateURL';
 
-async function startScanner() {
-  if (running || busy) return;
-  busy = true;
+let queue = [];
+let scanner = null;
+let audio = null;
+let cameraBusy = false;
+let lastCode = '';
+let lastTime = 0;
 
-  try {
-    if (!window.Html5Qrcode) {
-      throw new Error("Scanner library did not load.");
-    }
+try {
+  const saved = JSON.parse(
+    localStorage.getItem(QUEUE_KEY) || '[]'
+  );
 
-    scanner = new Html5Qrcode("reader", {
-      formatsToSupport: [
-        Html5QrcodeSupportedFormats.EAN_13
-      ],
-      verbose: false
-    });
-
-    await scanner.start(
-      { facingMode: "environment" },
-      {
-        fps: 10,
-        qrbox: (width, height) => ({
-          width: Math.floor(width * 0.85),
-          height: Math.floor(height * 0.35)
-        })
-      },
-      onScan,
-      () => {}
-    );
-
-    running = true;
-    status("Camera active. Scan a book barcode.");
-
-  } catch (error) {
-    status("Camera error: " + error);
-  } finally {
-    busy = false;
-  }
-}
-
-function onScan(decodedText) {
-  const isbn = decodedText.trim();
-
-  if (!/^97[89]\d{10}$/.test(isbn)) {
-    status("Not a book ISBN. Try another barcode.");
-    return;
+  if (Array.isArray(saved)) {
+    queue = [...new Set(saved.filter(validISBN))];
   }
 
-  const sum = isbn.split("").reduce(
-    (total, digit, i) =>
-      total + Number(digit) * (i % 2 ? 3 : 1),
+  $('libraryURL').value =
+    localStorage.getItem(URL_KEY) || '';
+
+} catch (e) {
+  $('feedback').textContent =
+    'Browser storage is unavailable.';
+}
+
+function validISBN(code) {
+  if (!/^97[89]\d{10}$/.test(code)) return false;
+
+  const sum = [...code].reduce(
+    (total, digit, index) =>
+      total + Number(digit) * (index % 2 ? 3 : 1),
     0
   );
 
-  if (sum % 10 !== 0) return;
+  return sum % 10 === 0;
+}
 
-  document.getElementById("result").textContent = isbn;
+function normalizeISBN(raw) {
+  let code = String(raw || '')
+    .replace(/[\s-]/g, '')
+    .toUpperCase();
 
-  if (scanned.has(isbn)) {
-    status("Already scanned in this session.");
+  if (/^\d{9}[\dX]$/.test(code)) {
+    const sum = [...code].reduce(
+      (a, c, i) =>
+        a + (c === 'X' ? 10 : Number(c)) * (10-i),
+      0
+    );
+
+    if (sum % 11 !== 0) return '';
+
+    code = '978' + code.slice(0,9);
+
+    const total = [...code].reduce(
+      (a,c,i) => a + Number(c)*(i%2?3:1), 0
+    );
+
+    code += String((10-total%10)%10);
+  }
+
+  return validISBN(code) ? code : '';
+}
+
+function persist() {
+  try {
+    localStorage.setItem(
+      QUEUE_KEY, JSON.stringify(queue)
+    );
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function render() {
+  $('count').textContent = queue.length;
+  $('queue').replaceChildren();
+  $('copy').disabled = !queue.length;
+  $('clear').disabled = !queue.length;
+
+  queue.forEach((isbn, index) => {
+    const li = document.createElement('li');
+    const text = document.createElement('span');
+    const remove = document.createElement('button');
+
+    text.textContent = (index+1) + '. ' + isbn;
+    remove.textContent = 'Remove';
+    remove.className = 'secondary';
+
+    remove.onclick = () => {
+      queue = queue.filter(x => x !== isbn);
+      persist();
+      render();
+    };
+
+    li.append(text, remove);
+    $('queue').append(li);
+  });
+}
+
+function initAudio() {
+  try {
+    const Context =
+      window.AudioContext || window.webkitAudioContext;
+
+    if (!audio && Context) audio = new Context();
+
+    if (audio) audio.resume().catch(() => {});
+  } catch (e) {}
+}
+
+function beep(duplicate) {
+  if (!$('sound').checked || !audio) return;
+
+  try {
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.value = duplicate ? 350 : 880;
+
+    gain.gain.setValueAtTime(
+      0.12, audio.currentTime
+    );
+
+    gain.gain.exponentialRampToValueAtTime(
+      0.001, audio.currentTime + 0.18
+    );
+
+    osc.connect(gain);
+    gain.connect(audio.destination);
+
+    osc.start();
+    osc.stop(audio.currentTime + 0.2);
+  } catch (e) {}
+}
+
+function addISBN(raw, fromCamera = false) {
+  const isbn = normalizeISBN(raw);
+
+  if (!isbn) {
+    $('feedback').textContent =
+      'Not a valid book ISBN.';
     return;
   }
 
-  scanned.add(isbn);
+  const now = Date.now();
 
-  const item = document.createElement("li");
-  item.textContent = isbn;
-  document.getElementById("history").prepend(item);
+  if (fromCamera &&
+      isbn === lastCode &&
+      now - lastTime < 3500) return;
 
-  document.getElementById("count").textContent =
-    scanned.size;
+  lastCode = isbn;
+  lastTime = now;
 
-  status("Book barcode recognized! Scan the next book.");
+  $('lastISBN').textContent = isbn;
+
+  if (queue.includes(isbn)) {
+    $('feedback').textContent =
+      'Already scanned in this session.';
+    beep(true);
+    return;
+  }
+
+  queue.push(isbn);
+  const stored = persist();
+  render();
+  beep(false);
+
+  $('feedback').textContent = stored
+    ? 'Book scanned successfully!'
+    : 'Scanned, but storage failed. Copy before closing.';
 }
 
-async function stopScanner() {
-  if (!scanner || !running || busy) return;
-  busy = true;
+$('start').onclick = async () => {
+  if (scanner || cameraBusy) return;
+
+  initAudio();
+  cameraBusy = true;
+  $('start').disabled = true;
+  $('stop').disabled = true;
+
+  try {
+    scanner = new Html5Qrcode('reader', {
+      formatsToSupport: [
+        Html5QrcodeSupportedFormats.EAN_13
+      ]
+    });
+
+    await scanner.start(
+      { facingMode: 'environment' },
+      { fps: 10,
+        qrbox: { width: 240, height: 110 } },
+      code => addISBN(code, true),
+      () => {}
+    );
+
+    $('feedback').textContent =
+      'Camera ready. Scan your books.';
+
+    $('stop').disabled = false;
+
+  } catch (e) {
+    if (scanner) {
+      try { scanner.clear(); } catch (err) {}
+    }
+
+    scanner = null;
+    $('start').disabled = false;
+
+    $('feedback').textContent =
+      'Camera error: ' + e;
+
+  } finally {
+    cameraBusy = false;
+  }
+};
+
+$('stop').onclick = async () => {
+  if (!scanner || cameraBusy) return;
+
+  cameraBusy = true;
+  $('stop').disabled = true;
 
   try {
     await scanner.stop();
     scanner.clear();
-    running = false;
-    status("Camera stopped.");
-  } catch (error) {
-    status("Stop error: " + error);
+    scanner = null;
+
+    $('feedback').textContent = 'Camera stopped.';
+    $('start').disabled = false;
+
+  } catch (e) {
+    $('feedback').textContent =
+      'Could not stop camera: ' + e;
+    $('stop').disabled = false;
+
   } finally {
-    busy = false;
+    cameraBusy = false;
+  }
+};
+
+$('manualAdd').onclick = () => {
+  initAudio();
+  addISBN($('manualISBN').value);
+  $('manualISBN').value = '';
+};
+
+$('manualISBN').onkeydown = e => {
+  if (e.key === 'Enter') $('manualAdd').click();
+};
+
+$('copy').onclick = async () => {
+  const text = queue.join('\n');
+
+  try {
+    await navigator.clipboard.writeText(text);
+
+    $('copyStatus').textContent =
+      queue.length + ' ISBNs copied. Open your library and paste.';
+
+  } catch (e) {
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.readOnly = true;
+
+    $('copyStatus').replaceChildren(field);
+    field.focus();
+    field.select();
+
+    alert('Select and copy the ISBN list manually.');
+  }
+};
+
+function validLibraryURL(value) {
+  try {
+    const url = new URL(value);
+
+    return url.protocol === 'https:' &&
+      url.hostname === 'script.google.com' &&
+      /^\/macros\/s\/[^/]+\/exec$/.test(url.pathname);
+
+  } catch (e) {
+    return false;
   }
 }
-</script>
 
+$('saveURL').onclick = () => {
+  const url = $('libraryURL').value.trim();
+
+  if (!validLibraryURL(url)) {
+    alert('Enter your Apps Script deployment URL ending in /exec.');
+    return;
+  }
+
+  try {
+    localStorage.setItem(URL_KEY, url);
+    alert('Library address saved.');
+    $('settings').open = false;
+
+  } catch (e) {
+    alert('Storage unavailable. You can still open the library during this session.');
+  }
+};
+
+$('library').onclick = () => {
+  const url = $('libraryURL').value.trim();
+
+  if (!validLibraryURL(url)) {
+    $('settings').open = true;
+    $('libraryURL').focus();
+    alert('Enter your library address first.');
+    return;
+  }
+
+  window.location.href = url;
+};
+
+$('clear').onclick = () => {
+  if (!confirm(
+    'Clear all scanned ISBNs? Make sure you have imported them first.'
+  )) return;
+
+  queue = [];
+  persist();
+  render();
+
+  $('lastISBN').textContent = '';
+  $('copyStatus').textContent = '';
+  $('feedback').textContent = 'Session cleared.';
+};
+
+$('stop').disabled = true;
+render();
+</script>
 </body>
 </html>
