@@ -1,9 +1,9 @@
+
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>My Library</title>
-
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#f4f1e8;color:#244536;font:16px system-ui}
@@ -24,32 +24,46 @@ small{display:block;color:#65786b}
 dialog{width:min(94vw,550px);max-height:85vh;overflow:auto;color:inherit}
 #reader{max-width:500px}
 [hidden]{display:none!important}
-#message{white-space:pre-wrap}
+#message,#scanmsg{white-space:pre-wrap}
+#reader{max-width:420px;margin:auto}
+#reader video{max-height:240px;object-fit:cover}
+nav{position:fixed;bottom:0;left:0;right:0;flex-wrap:wrap;padding-bottom:max(8px,env(safe-area-inset-bottom))}
+nav button{font-size:13px;padding:9px}
+main{padding-bottom:130px}
+.placeholder{display:grid;place-items:center;text-align:center;background:#e9e5d8;color:#65786b;font-family:Georgia;padding:12px}
+#gallery.compact{grid-template-columns:repeat(auto-fill,minmax(100px,1fr))}
+#gallery.compact img,#gallery.compact .placeholder{height:130px}
+#gallery.list{display:block}
+#gallery.list article{display:grid;grid-template-columns:65px 1fr;gap:4px 12px;margin:8px 0}
+#gallery.list img,#gallery.list .placeholder{height:90px;grid-row:span 3}
+#location{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px}
+summary{cursor:pointer}
 </style>
 
 <main>
 <h1>My Library</h1>
-<small>Personal book collection · v3</small>
+<small>Personal book collection · v4</small>
 
 <section>
+<details id="connection" open>
+<summary>Google connection</summary>
 <button id="connect">Connect Google account</button>
 <button id="choose">Choose spreadsheet</button>
 <button id="refresh">Refresh</button>
+</details>
 <p id="message" role="status">Connect to begin.</p>
 </section>
 
 <section id="scan" hidden>
 <h2>Scan books</h2>
 
-<label>Shelf
-<input id="shelf" placeholder="Coffee Table" list="shelves">
-</label>
-
+<div id="location"></div>
+<input id="shelf" type="hidden">
+<p id="locationPreview"></p>
 <datalist id="shelves"></datalist>
 
 <button id="start">Start camera</button>
 <button id="stop">Stop camera</button>
-
 <div id="reader"></div>
 
 <label>ISBNs (one per line)
@@ -58,6 +72,7 @@ dialog{width:min(94vw,550px);max-height:85vh;overflow:auto;color:inherit}
 
 <button id="add">Import books</button>
 <button id="manual">Add book without ISBN</button>
+<p id="queue" aria-live="polite">0 queued</p>
 <p id="scanmsg" role="status"></p>
 </section>
 
@@ -75,6 +90,19 @@ dialog{width:min(94vw,550px);max-height:85vh;overflow:auto;color:inherit}
 <option value="">All shelves</option>
 </select>
 
+<select id="sort">
+<option value="added">Date added</option>
+<option value="title">Title</option>
+<option value="author">Author</option>
+<option value="year">Publication year</option>
+</select>
+
+<select id="density">
+<option value="normal">Gallery</option>
+<option value="compact">Compact</option>
+<option value="list">List</option>
+</select>
+
 <div id="gallery"></div>
 </section>
 </main>
@@ -84,6 +112,7 @@ dialog{width:min(94vw,550px);max-height:85vh;overflow:auto;color:inherit}
 <button data-view="scan">Scan</button>
 <button data-view="reading">Reading</button>
 <button data-view="collect">Collectibles</button>
+<button data-view="attention">Review</button>
 </nav>
 
 <dialog id="editor">
@@ -99,30 +128,18 @@ dialog{width:min(94vw,550px);max-height:85vh;overflow:auto;color:inherit}
 
 <script>
 
+// GOOGLE CONFIGURATION
+
 const CLIENT_ID='449397829541-5mh0uaapderf8g1fihm0b6he7q7h8a12.apps.googleusercontent.com',
-      API_KEY='AIzaSyCl6lbYfNjuaWgBwT_nJC5NmliWEgwXbRs',
-      APP_ID='449397829541';
+API_KEY='AIzaSyCl6lbYfNjuaWgBwT_nJC5NmliWEgwXbRs',
+APP_ID='449397829541';
 
 const H=[
-'ID',
-'ISBN',
-'Title',
-'Author',
-'Publisher',
-'Published',
-'Pages',
-'Genre',
-'Cover',
-'Format',
-'Shelf',
-'Status',
-'Rating',
-'First edition',
-'Signed',
-'Special edition',
-'Condition',
-'Notes',
-'Added'
+'ID','ISBN','Title','Author','Publisher',
+'Published','Pages','Genre','Cover','Format',
+'Shelf','Status','Rating','First edition',
+'Signed','Special edition','Condition',
+'Notes','Added'
 ];
 
 const $=id=>document.getElementById(id);
@@ -141,532 +158,700 @@ lastTime=0;
 const msg=t=>$('message').textContent=t;
 const sm=t=>$('scanmsg').textContent=t;
 
+// GOOGLE SHEETS CONNECTION
+
 async function api(path,opts={}){
-  if(!token)throw Error('Connect Google first.');
+if(!token)throw Error('Connect Google first.');
 
-  const r=await fetch(
-    'https://sheets.googleapis.com/v4/spreadsheets/'+
-    encodeURIComponent(sid)+path,
-    {
-      ...opts,
-      headers:{
-        Authorization:'Bearer '+token,
-        'Content-Type':'application/json'
-      }
-    }
-  );
+const r=await fetch(
+'https://sheets.googleapis.com/v4/spreadsheets/'+
+encodeURIComponent(sid)+path,
+{
+...opts,
+headers:{
+Authorization:'Bearer '+token,
+'Content-Type':'application/json'
+}
+});
 
-  if(r.status===401){
-    token='';
-    ready=false;
-    throw Error('Google session expired. Reconnect and retry.');
-  }
+if(r.status===401){
+token='';
+ready=false;
+throw Error('Google session expired. Reconnect and retry.');
+}
 
-  if(!r.ok)
-    throw Error('Sheets error '+r.status+': '+(await r.text()).slice(0,250));
+if(!r.ok)throw Error(
+'Sheets error '+r.status+': '+
+(await r.text()).slice(0,250)
+);
 
-  return r.json();
+return r.json();
 }
 
 const range=encodeURIComponent('Books!A:S');
 
 async function load(){
-  ready=false;
+ready=false;
 
-  const d=await api('/values/'+range);
-  const v=d.values||[];
+const d=await api('/values/'+range);
+const v=d.values||[];
 
-  if(H.some((h,i)=>v[0]?.[i]!==h))
-    throw Error('Books headers do not match. No changes made.');
+if(H.some((h,i)=>v[0]?.[i]!==h))
+throw Error('Books headers do not match. No changes made.');
 
-  rows=v.slice(1).map((r,i)=>({
-    n:i+2,
-    v:H.map((_,j)=>String(r[j]??''))
-  })).filter(r=>r.v[0]||r.v[2]);
+rows=v.slice(1).map((r,i)=>({
+n:i+2,
+v:H.map((_,j)=>String(r[j]??''))
+})).filter(r=>r.v[0]||r.v[2]);
 
-  ready=true;
-  render();
-  msg('Library connected · '+rows.length+' books');
+ready=true;
+render();
+refreshLocations();
+$('connection').open=false;
+msg('Library connected · '+rows.length+' books');
 }
 
 function run(fn){
-  return async()=>{
-    if(busy)return;
-    busy=true;
+return async()=>{
+if(busy)return;
+busy=true;
 
-    try{
-      await fn();
-    }catch(e){
-      msg(e.message);
-      sm(e.message);
-    }finally{
-      busy=false;
-    }
-  }
+try{
+await fn();
+}catch(e){
+msg(e.message);
+sm(e.message);
+}finally{
+busy=false;
+}
+};
 }
 
 $('connect').onclick=()=>{
-  try{
-    google.accounts.oauth2.initTokenClient({
-      client_id:CLIENT_ID,
-      scope:'https://www.googleapis.com/auth/drive.file',
+try{
+google.accounts.oauth2.initTokenClient({
+client_id:CLIENT_ID,
+scope:'https://www.googleapis.com/auth/drive.file',
+callback:async r=>{
+if(r.error){
+msg(r.error);
+return;
+}
+token=r.access_token;
 
-      callback:async r=>{
-        if(r.error){
-          msg(r.error);
-          return;
-        }
-
-        token=r.access_token;
-
-        try{
-          if(sid)await load();
-          else msg('Connected. Choose your spreadsheet.');
-        }catch(e){
-          msg(e.message);
-        }
-      }
-    }).requestAccessToken();
-
-  }catch(e){
-    msg(e.message);
-  }
+try{
+if(sid)await load();
+else msg('Connected. Choose your spreadsheet.');
+}catch(e){
+msg(e.message);
+}
+}
+}).requestAccessToken();
+}catch(e){
+msg(e.message);
+}
 };
 
 $('choose').onclick=()=>{
-  if(!token)return msg('Connect Google first.');
+if(!token)return msg('Connect Google first.');
 
-  gapi.load('picker',()=>{
-    new google.picker.PickerBuilder()
-      .addView(
-        new google.picker.DocsView(
-          google.picker.ViewId.SPREADSHEETS
-        )
-      )
-      .setOAuthToken(token)
-      .setDeveloperKey(API_KEY)
-      .setAppId(APP_ID)
-      .setOrigin(location.origin)
-      .setCallback(async d=>{
-        if(d.action===google.picker.Action.PICKED){
-          sid=d.docs[0].id;
+gapi.load('picker',()=>{
+new google.picker.PickerBuilder()
+.addView(
+new google.picker.DocsView(
+google.picker.ViewId.SPREADSHEETS
+))
+.setOAuthToken(token)
+.setDeveloperKey(API_KEY)
+.setAppId(APP_ID)
+.setOrigin(location.origin)
+.setCallback(async d=>{
+if(d.action===google.picker.Action.PICKED){
+sid=d.docs[0].id;
 
-          try{
-            await load();
-            localStorage.setItem('librarySheetV3',sid);
-          }catch(e){
-            msg(e.message);
-          }
-        }
-      })
-      .build()
-      .setVisible(true);
-  });
+try{
+await load();
+localStorage.setItem('librarySheetV3',sid);
+}catch(e){
+msg(e.message);
+}
+}
+})
+.build()
+.setVisible(true);
+});
 };
 
 $('refresh').onclick=run(load);
 
+// LIBRARY GALLERY AND FILTERS
+
 function options(id,values){
-  const el=$(id),old=el.value;
+const el=$(id),old=el.value;
 
-  while(el.options.length>1)el.remove(1);
+while(el.options.length>1)el.remove(1);
 
-  for(const v of [...new Set(values.filter(Boolean))].sort())
-    el.add(new Option(v,v));
+for(const v of [...new Set(values.filter(Boolean))].sort())
+el.add(new Option(v,v));
 
-  el.value=old;
-
-  if(el.selectedIndex<0)el.selectedIndex=0;
+el.value=old;
+if(el.selectedIndex<0)el.selectedIndex=0;
 }
 
 function render(){
 
-  options('statusfilter',rows.map(r=>r.v[11]));
-  options('shelffilter',rows.map(r=>r.v[10]));
+options('statusfilter',rows.map(r=>r.v[11]));
 
-  $('shelves').replaceChildren(
-    ...[...new Set(rows.map(r=>r.v[10]).filter(Boolean))]
-    .map(v=>new Option(v,v))
-  );
+options('shelffilter',
+rows.flatMap(r=>prefixes(r.v[10])));
 
-  $('stats').textContent=
-    rows.length+' books · '+
-    rows.filter(r=>r.v[11].toLowerCase()==='read').length+
-    ' read';
+$('shelves').replaceChildren(
+...[...new Set(
+rows.map(r=>r.v[10]).filter(Boolean)
+)].map(v=>new Option(v,v))
+);
 
-  const q=$('search').value.toLowerCase();
-  const g=$('gallery');
+$('stats').textContent=
+rows.length+' books · '+
+rows.filter(r=>r.v[11].toLowerCase()==='read').length+
+' read';
 
-  g.replaceChildren();
+const q=$('search').value.toLowerCase();
+const g=$('gallery');
 
-  for(const r of rows){
+g.replaceChildren();
 
-    const v=r.v;
+const sorted=[...rows].sort((a,b)=>{
+const k=$('sort').value;
 
-    if(q&&!v.slice(1,4).join(' ').toLowerCase().includes(q))
-      continue;
+return k==='added'
+?String(b.v[18]).localeCompare(a.v[18])
+:String(a.v[{title:2,author:3,year:5}[k]])
+.localeCompare(b.v[{title:2,author:3,year:5}[k]]);
+});
 
-    if($('statusfilter').value&&v[11]!==$('statusfilter').value)
-      continue;
+g.className=$('density').value;
 
-    if($('shelffilter').value&&v[10]!==$('shelffilter').value)
-      continue;
+for(const r of sorted){
 
-    if(view==='reading'&&v[11].toLowerCase()==='unread')
-      continue;
+const v=r.v;
 
-    if(view==='collect'&&!v.slice(13,16).some(
-      x=>x&&!/^(no|false|0)$/i.test(x)
-    ))continue;
+if(view==='attention'&&v[8]&&v[3]&&v[10]&&v[2])
+continue;
 
-    const a=document.createElement('article');
-    const img=document.createElement('img');
+if(q&&!v.slice(1,4).join(' ').toLowerCase().includes(q))
+continue;
 
-    img.loading='lazy';
-    img.alt='';
+if($('statusfilter').value&&v[11]!==$('statusfilter').value)
+continue;
 
-    let fallback=false;
+if($('shelffilter').value&&
+!prefixes(v[10]).includes($('shelffilter').value))
+continue;
 
-    img.onerror=()=>{
-      if(!fallback&&v[1]){
-        fallback=true;
+if(view==='reading'&&v[11].toLowerCase()==='unread')
+continue;
 
-        img.src=
-          'https://covers.openlibrary.org/b/isbn/'+
-          encodeURIComponent(v[1])+
-          '-M.jpg?default=false';
+if(view==='collect'&&
+!v.slice(13,16).some(x=>x&&!/^(no|false|0)$/i.test(x)))
+continue;
 
-      }else{
-        img.replaceWith(
-          Object.assign(document.createElement('div'),{
-            className:'placeholder',
-            textContent:'No cover'
-          })
-        );
-      }
-    };
+const a=document.createElement('article');
+const img=document.createElement('img');
 
-    img.src=/^https:\/\//i.test(v[8])
-      ?v[8]
-      :'https://covers.openlibrary.org/b/isbn/'+
-       encodeURIComponent(v[1])+
-       '-M.jpg?default=false';
+img.loading='lazy';
+img.alt='';
 
-    a.append(img);
+let fallback=false;
 
-    for(const [tag,t] of [
-      ['strong',v[2]],
-      ['small',v[3]],
-      ['small',[v[11],v[10]].filter(Boolean).join(' · ')]
-    ]){
-      const e=document.createElement(tag);
-      e.textContent=t;
-      a.append(e);
-    }
+img.onerror=()=>{
+if(!fallback&&v[1]){
+fallback=true;
+img.src='https://covers.openlibrary.org/b/isbn/'+
+encodeURIComponent(v[1])+'-M.jpg?default=false';
+}else{
+img.replaceWith(Object.assign(
+document.createElement('div'),
+{
+className:'placeholder',
+textContent:'No cover'
+}));
+}
+};
 
-    a.onclick=()=>edit(r);
-    g.append(a);
-  }
+img.src=/^https:\/\//i.test(v[8])
+?v[8]
+:'https://covers.openlibrary.org/b/isbn/'+
+encodeURIComponent(v[1])+'-M.jpg?default=false';
+
+a.append(img);
+
+for(const [tag,t] of [
+['strong',v[2]],
+['small',v[3]],
+['small',[v[11],v[10]].filter(Boolean).join(' · ')]
+]){
+const e=document.createElement(tag);
+e.textContent=t;
+a.append(e);
 }
 
-for(const id of ['search','statusfilter','shelffilter'])
-  $(id).oninput=render;
+a.onclick=()=>edit(r);
+g.append(a);
+}
+}
+
+for(const id of [
+'search','statusfilter','shelffilter','sort','density'
+])$(id).oninput=render;
 
 document.querySelectorAll('nav button').forEach(b=>
-  b.onclick=()=>{
+b.onclick=()=>{
 
-    view=b.dataset.view;
+view=b.dataset.view;
 
-    $('scan').hidden=view!=='scan';
-    $('collection').hidden=view==='scan';
+$('scan').hidden=view!=='scan';
+$('collection').hidden=view==='scan';
 
-    $('heading').textContent=
-      view==='collect'?'Collectibles':
-      view==='reading'?'Reading':'My collection';
+$('heading').textContent=
+view==='attention'?'Needs attention':
+view==='collect'?'Collectibles':
+view==='reading'?'Reading':
+'My collection';
 
-    if(view!=='scan')stopCamera();
+if(view!=='scan')stopCamera();
 
-    render();
-  }
-);
+render();
+});
+
+// ISBN VALIDATION
 
 function isbn(s){
 
-  s=s.replace(/[^0-9X]/gi,'').toUpperCase();
+s=s.replace(/[^0-9X]/gi,'').toUpperCase();
 
-  if(/^\d{9}[\dX]$/.test(s)){
+if(/^\d{9}[\dX]$/.test(s)){
 
-    if([...s].reduce(
-      (a,c,i)=>a+(c==='X'?10:+c)*(10-i),0
-    )%11)return '';
+if([...s].reduce(
+(a,c,i)=>a+(c==='X'?10:+c)*(10-i),0
+)%11)return '';
 
-    s='978'+s.slice(0,9);
+s='978'+s.slice(0,9);
 
-    s+=(10-[...s].reduce(
-      (a,c,i)=>a+ +c*(i%2?3:1),0
-    )%10)%10;
-  }
-
-  return /^(978|979)\d{10}$/.test(s)&&
-    [...s].reduce(
-      (a,c,i)=>a+ +c*(i%2?3:1),0
-    )%10===0?s:'';
+s+=(10-[...s].reduce(
+(a,c,i)=>a+ +c*(i%2?3:1),0
+)%10)%10;
 }
+
+return /^(978|979)\d{10}$/.test(s)&&
+[...s].reduce(
+(a,c,i)=>a+ +c*(i%2?3:1),0
+)%10===0?s:'';
+}
+
+// BOOK METADATA LOOKUP
 
 async function lookup(i){
 
-  const r=await fetch(
-    'https://openlibrary.org/api/books?bibkeys=ISBN:'+
-    i+'&jscmd=data&format=json'
-  );
+const r=await fetch(
+'https://openlibrary.org/api/books?bibkeys=ISBN:'+
+i+'&jscmd=data&format=json'
+);
 
-  if(!r.ok)
-    throw Error('Metadata service unavailable');
+if(!r.ok)throw Error('Metadata service unavailable');
 
-  const b=(await r.json())['ISBN:'+i];
+const b=(await r.json())['ISBN:'+i];
 
-  if(!b)
-    throw Error('No metadata found; add manually');
+if(!b)throw Error('No metadata found; add manually');
 
-  return [
-    crypto.randomUUID(),
-    i,
-    b.title||'',
-    (b.authors||[]).map(a=>a.name).join(', '),
-    (b.publishers||[]).map(a=>a.name).join(', '),
-    b.publish_date||'',
-    b.number_of_pages||'',
-    (b.subjects||[]).map(a=>a.name).join(', '),
-    b.cover?.medium||'',
-    '',
-    $('shelf').value,
-    'Unread',
-    '',
-    '',
-    '',
-    '',
-    '',
-    '',
-    new Date().toISOString()
-  ];
+return [
+crypto.randomUUID(),
+i,
+b.title||'',
+(b.authors||[]).map(a=>a.name).join(', '),
+(b.publishers||[]).map(a=>a.name).join(', '),
+b.publish_date||'',
+b.number_of_pages||'',
+(b.subjects||[]).map(a=>a.name).join(', '),
+b.cover?.medium||'',
+'',
+$('shelf').value,
+'Unread',
+'','','','','','',
+new Date().toISOString()
+];
 }
 
 async function append(v){
-
-  await api(
-    '/values/'+range+
-    ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',
-    {
-      method:'POST',
-      body:JSON.stringify({values:[v]})
-    }
-  );
+await api(
+'/values/'+range+
+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',
+{
+method:'POST',
+body:JSON.stringify({values:[v]})
+});
 }
+
+// BULK IMPORT
 
 $('add').onclick=run(async()=>{
 
-  await load();
+await stopCamera();
+await load();
 
-  const pending=$('isbns').value
-    .split(/[\s,;]+/)
-    .filter(Boolean);
+const pending=$('isbns').value
+.split(/[\s,;]+/).filter(Boolean);
 
-  const failed=[];
+const failed=[];
+let added=0,dupes=0;
+const results=[];
+const location=$('shelf').value;
 
-  let added=0,dupes=0;
+for(const raw of pending){
 
-  for(const raw of pending){
+const i=isbn(raw);
 
-    const i=isbn(raw);
+if(!i){
+failed.push(raw);
+continue;
+}
 
-    if(!i){
-      failed.push(raw);
-      continue;
-    }
+if(rows.some(r=>isbn(r.v[1])===i)){
+dupes++;
 
-    if(rows.some(r=>isbn(r.v[1])===i)){
-      dupes++;
-      continue;
-    }
+results.push(
+'Duplicate: '+
+rows.find(r=>isbn(r.v[1])===i).v[2]
+);
 
-    try{
-      const v=await lookup(i);
-      await append(v);
-      rows.push({v});
-      added++;
+continue;
+}
 
-    }catch(e){
-      failed.push(raw);
-      sm(e.message);
-    }
-  }
+try{
+const v=await lookup(i);
+v[10]=location;
 
-  $('isbns').value=failed.join('\n');
+await append(v);
 
-  await load();
+rows.push({v});
+added++;
+results.push('Added: '+v[2]);
 
-  sm(`${added} added · ${dupes} duplicates · ${failed.length} need attention`);
+}catch(e){
+failed.push(raw);
+sm(e.message);
+}
+}
+
+$('isbns').value=failed.join('\n');
+
+await load();
+updateQueue();
+
+sm(
+`${added} added · ${dupes} duplicates · ${failed.length} need attention\n${results.join('\n')}`
+);
 });
+
+// CAMERA SCANNER
 
 $('start').onclick=run(async()=>{
 
-  if(scanner)return;
+if(scanner)return;
 
-  scanner=new Html5Qrcode('reader',{
-    formatsToSupport:[
-      Html5QrcodeSupportedFormats.EAN_13
-    ]
-  });
+try{
+audio=new (
+window.AudioContext||window.webkitAudioContext
+)();
 
-  try{
+await audio.resume();
+}catch{}
 
-    await scanner.start(
-      {facingMode:'environment'},
-      {
-        fps:10,
-        qrbox:{width:240,height:110}
-      },
+scanner=new Html5Qrcode('reader',{
+formatsToSupport:[
+Html5QrcodeSupportedFormats.EAN_13
+]
+});
 
-      s=>{
+try{
 
-        const i=isbn(s);
+await scanner.start(
+{facingMode:'environment'},
+{
+fps:10,
+qrbox:{width:240,height:110}
+},
+s=>{
 
-        if(!i||i===last&&Date.now()-lastTime<2500)
-          return;
+const i=isbn(s);
 
-        last=i;
-        lastTime=Date.now();
+if(!i||i===last&&Date.now()-lastTime<2500)
+return;
 
-        const a=$('isbns').value.split(/\s+/);
+last=i;
+lastTime=Date.now();
 
-        if(!a.includes(i)){
+const a=$('isbns').value.split(/\s+/);
 
-          $('isbns').value=
-            ($('isbns').value.trim()+'\n'+i).trim();
+if(!a.includes(i)){
 
-          sm('Queued '+i);
-        }
-      }
-    );
+$('isbns').value=
+($('isbns').value.trim()+'\n'+i).trim();
 
-  }catch(e){
-    scanner=null;
-    throw e;
-  }
+updateQueue();
+beep();
+sm('Queued '+i);
+}
+});
+
+}catch(e){
+scanner=null;
+throw e;
+}
 });
 
 async function stopCamera(){
 
-  if(scanner){
+if(scanner){
 
-    try{
-      await scanner.stop();
-      scanner.clear();
-    }catch(e){
-      sm(String(e));
-    }
+try{
+await scanner.stop();
+scanner.clear();
+}catch(e){
+sm(String(e));
+}
 
-    scanner=null;
-  }
+scanner=null;
+}
 }
 
 $('stop').onclick=stopCamera;
 
+// BOOK EDITOR
+
 function edit(r){
 
-  editing=r;
+editing=r;
 
-  const f=$('fields');
+const f=$('fields');
+f.replaceChildren();
 
-  f.replaceChildren();
+for(let i=1;i<18;i++){
 
-  for(let i=1;i<18;i++){
+const l=document.createElement('label');
+l.textContent=H[i];
 
-    const l=document.createElement('label');
-    l.textContent=H[i];
+const e=document.createElement(
+i===17?'textarea':'input'
+);
 
-    const e=document.createElement(
-      i===17?'textarea':'input'
-    );
+e.name='f'+i;
+e.value=r.v[i]||'';
 
-    e.name='f'+i;
-    e.value=r.v[i]||'';
+if(i===10)e.setAttribute('list','shelves');
 
-    l.append(e);
-    f.append(l);
-  }
+l.append(e);
+f.append(l);
+}
 
-  $('editor').showModal();
+$('editor').showModal();
 }
 
 $('manual').onclick=()=>{
 
-  if(!ready)return msg('Connect your library first.');
+if(!ready)return msg('Connect your library first.');
 
-  const v=H.map(()=>'');
+const v=H.map(()=>'');
 
-  v[0]=crypto.randomUUID();
-  v[10]=$('shelf').value;
-  v[11]='Unread';
-  v[18]=new Date().toISOString();
+v[0]=crypto.randomUUID();
+v[10]=$('shelf').value;
+v[11]='Unread';
+v[18]=new Date().toISOString();
 
-  edit({v,new:true});
+edit({v,new:true});
 };
 
 $('cancel').onclick=()=>$('editor').close();
 
 $('save').onclick=run(async()=>{
 
-  const r=editing,v=[...r.v];
+const r=editing,v=[...r.v];
 
-  for(let i=1;i<18;i++)
-    v[i]=$('fields').elements['f'+i].value;
+for(let i=1;i<18;i++)
+v[i]=$('fields').elements['f'+i].value;
 
-  if(!v[2].trim())
-    throw Error('Title required');
+if(!v[2].trim())throw Error('Title required');
 
-  if(v[1]&&!isbn(v[1]))
-    throw Error('Invalid ISBN');
+if(v[1]&&!isbn(v[1]))
+throw Error('Invalid ISBN');
 
-  if(v[1])v[1]=isbn(v[1]);
+if(v[1])v[1]=isbn(v[1]);
 
-  await load();
+await load();
 
-  if(r.new){
+if(r.new){
 
-    if(
-      v[1]&&
-      rows.some(x=>isbn(x.v[1])===v[1])&&
-      !confirm('ISBN already exists. Add another physical copy?')
-    )return;
+if(v[1]&&
+rows.some(x=>isbn(x.v[1])===v[1])&&
+!confirm('ISBN already exists. Add another physical copy?'))
+return;
 
-    await append(v);
+await append(v);
 
-  }else{
+}else{
 
-    const current=rows.find(x=>x.v[0]===r.v[0]);
+const current=rows.find(x=>x.v[0]===r.v[0]);
 
-    if(!current||
-       JSON.stringify(current.v)!==JSON.stringify(r.v))
-      throw Error('Book changed since opening. Close and reopen it.');
+if(!current||
+JSON.stringify(current.v)!==JSON.stringify(r.v))
+throw Error('Book changed since opening. Close and reopen it.');
 
-    await api(
-      '/values/'+
-      encodeURIComponent(
-        'Books!A'+current.n+':S'+current.n
-      )+
-      '?valueInputOption=RAW',
-      {
-        method:'PUT',
-        body:JSON.stringify({values:[v]})
-      }
-    );
-  }
-
-  $('editor').close();
-
-  await load();
+await api(
+'/values/'+
+encodeURIComponent('Books!A'+current.n+':S'+current.n)+
+'?valueInputOption=RAW',
+{
+method:'PUT',
+body:JSON.stringify({values:[v]})
 });
+}
+
+$('editor').close();
+await load();
+});
+
+// HIERARCHICAL SHELF LOCATIONS
+
+function prefixes(v){
+
+const a=v.split(/\s+-\s+/).filter(Boolean);
+
+return a.map((_,i)=>
+a.slice(0,i+1).join(' - ')
+);
+}
+
+const levels=[
+'Room / area',
+'Furniture / unit',
+'Shelf / compartment',
+'Optional subdivision'
+];
+
+let parts=[];
+
+try{
+parts=JSON.parse(
+localStorage.getItem('libraryLocationV4')||'[]'
+);
+}catch{}
+
+if(!Array.isArray(parts))parts=[];
+
+let audio;
+
+function refreshLocations(){
+
+const host=$('location');
+host.replaceChildren();
+
+const known=rows.map(
+r=>r.v[10].split(/\s+-\s+/)
+);
+
+levels.forEach((name,i)=>{
+
+const label=document.createElement('label');
+label.textContent=name;
+
+const input=document.createElement('input');
+input.value=parts[i]||'';
+
+input.placeholder=
+i===0?'Katie’s Room':
+i===1?'Cube Shelf':
+i===2?'Shelf 1':
+'Optional';
+
+input.setAttribute('list','loc'+i);
+
+const dl=document.createElement('datalist');
+dl.id='loc'+i;
+
+const choices=known.filter(a=>
+parts.slice(0,i).every((p,j)=>p===a[j])
+).map(a=>a[i]).filter(Boolean);
+
+for(const x of new Set(choices))
+dl.append(new Option(x,x));
+
+input.onchange=()=>{
+
+parts[i]=input.value.trim();
+parts=parts.slice(0,i+1);
+
+saveLocation();
+refreshLocations();
+};
+
+label.append(input,dl);
+host.append(label);
+});
+
+saveLocation();
+}
+
+function saveLocation(){
+
+const path=parts.filter(Boolean).join(' - ');
+
+$('shelf').value=path;
+
+$('locationPreview').textContent=
+path?'Location: '+path:'No location selected';
+
+localStorage.setItem(
+'libraryLocationV4',
+JSON.stringify(parts)
+);
+}
+
+// SCANNING QUEUE AND SOUND
+
+function updateQueue(){
+
+$('queue').textContent=
+$('isbns').value
+.split(/[\s,;]+/)
+.filter(Boolean).length+
+' queued';
+}
+
+$('isbns').addEventListener('input',updateQueue);
+
+function beep(){
+
+try{
+
+if(!audio)return;
+
+const o=audio.createOscillator(),
+g=audio.createGain();
+
+o.frequency.value=880;
+g.gain.value=.08;
+
+o.connect(g);
+g.connect(audio.destination);
+
+o.start();
+o.stop(audio.currentTime+.12);
+
+}catch{}
+}
+
+refreshLocations();
+updateQueue();
 
 </script>
 </html>
